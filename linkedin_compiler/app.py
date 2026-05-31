@@ -25,7 +25,7 @@ GROUP_HIGHLIGHTS = "Reaction & comment highlights"
 GROUP_DEMOGRAPHICS = "Audience demographics"
 
 # Keys we treat as plain post metadata rather than countable metrics.
-_POST_INFO_KEYS = {"Post URL", "Post Date", "Post Publish Time"}
+_POST_INFO_KEYS = {"Post URL", core.CONTENT_KEY, "Post Date", "Post Publish Time"}
 
 
 def _group_for(key, kind):
@@ -55,6 +55,9 @@ class CompilerApp(ttk.Frame):
         self.field_kinds = {}           # OrderedDict[key] -> kind
         self.check_vars = {}            # key -> tk.BooleanVar
         self._check_widgets = []        # (key, group, widget) for filtering
+        self.content_by_path = {}       # path -> pasted post body
+        self._current_content_path = None  # file the content box is editing
+        self._loading_content = False   # guard against save-on-programmatic-edit
 
         self._build_widgets()
         self._refresh_fields()
@@ -91,6 +94,7 @@ class CompilerApp(ttk.Frame):
         list_wrap.columnconfigure(0, weight=1)
         self.file_list = tk.Listbox(list_wrap, selectmode="extended", width=34)
         self.file_list.grid(row=0, column=0, sticky="nsew")
+        self.file_list.bind("<<ListboxSelect>>", self._on_file_select)
         fsb = ttk.Scrollbar(list_wrap, orient="vertical",
                             command=self.file_list.yview)
         fsb.grid(row=0, column=1, sticky="ns")
@@ -102,7 +106,7 @@ class CompilerApp(ttk.Frame):
         # --- Right: criteria selection --------------------------------------
         right = ttk.LabelFrame(self, text="2. Choose criteria to include", padding=8)
         right.grid(row=1, column=1, sticky="nsew")
-        right.rowconfigure(2, weight=1)
+        right.rowconfigure(3, weight=1)
         right.columnconfigure(0, weight=1)
 
         topbar = ttk.Frame(right)
@@ -112,8 +116,29 @@ class CompilerApp(ttk.Frame):
         ttk.Button(topbar, text="Select None", command=lambda: self._set_all(False)).pack(
             side="left", padx=4)
 
+        # Post-content editor for the file currently selected on the left. The
+        # text typed here becomes the "Post Content" column (after Post URL).
+        content_box = ttk.Frame(right)
+        content_box.grid(row=1, column=0, sticky="ew", pady=(0, 6))
+        content_box.columnconfigure(0, weight=1)
+        self.content_label = ttk.Label(
+            content_box,
+            text="Post content — select a file on the left, then paste the post's text:",
+        )
+        self.content_label.grid(row=0, column=0, sticky="w")
+        text_wrap = ttk.Frame(content_box)
+        text_wrap.grid(row=1, column=0, sticky="ew")
+        text_wrap.columnconfigure(0, weight=1)
+        self.content_text = tk.Text(text_wrap, height=5, wrap="word", state="disabled")
+        self.content_text.grid(row=0, column=0, sticky="ew")
+        tsb = ttk.Scrollbar(text_wrap, orient="vertical",
+                            command=self.content_text.yview)
+        tsb.grid(row=0, column=1, sticky="ns")
+        self.content_text.config(yscrollcommand=tsb.set)
+        self.content_text.bind("<<Modified>>", self._on_content_modified)
+
         searchbar = ttk.Frame(right)
-        searchbar.grid(row=1, column=0, sticky="ew", pady=(0, 6))
+        searchbar.grid(row=2, column=0, sticky="ew", pady=(0, 6))
         ttk.Label(searchbar, text="Filter:").pack(side="left")
         self.search_var = tk.StringVar()
         self.search_var.trace_add("write", lambda *_: self._apply_filter())
@@ -122,7 +147,7 @@ class CompilerApp(ttk.Frame):
 
         # Scrollable checkbox area.
         canvas_wrap = ttk.Frame(right)
-        canvas_wrap.grid(row=2, column=0, sticky="nsew")
+        canvas_wrap.grid(row=3, column=0, sticky="nsew")
         canvas_wrap.rowconfigure(0, weight=1)
         canvas_wrap.columnconfigure(0, weight=1)
         self.canvas = tk.Canvas(canvas_wrap, highlightthickness=0)
@@ -199,6 +224,10 @@ class CompilerApp(ttk.Frame):
             self.file_list.insert("end", os.path.basename(path))
 
         self.posts, errors = core.load_posts(self.paths)
+        # Attach any post bodies the user already pasted so "Post Content" shows
+        # up as a criterion (positioned right after Post URL).
+        for post in self.posts:
+            core.set_post_content(post, self.content_by_path.get(post.path, ""))
         self.field_kinds = core.available_fields(self.posts)
 
         n = len(self.posts)
@@ -213,6 +242,58 @@ class CompilerApp(ttk.Frame):
                 f"These files were skipped:\n\n{msg}",
             )
         self._refresh_fields()
+        self._sync_content_editor()
+
+    # ---------------------------------------------------- post-content editor
+    def _sync_content_editor(self):
+        """Point the content box at the selected file (default to the first)."""
+        if not self.file_list.curselection() and self.paths:
+            self.file_list.selection_set(0)
+        self._on_file_select()
+
+    def _on_file_select(self, event=None):
+        sel = self.file_list.curselection()
+        if not sel:
+            self._current_content_path = None
+            self._load_content_into_box(None)
+            return
+        path = self.paths[sel[0]]
+        self._current_content_path = path
+        self.content_label.config(
+            text=f"Post content for: {os.path.basename(path)}  "
+                 f"(paste the post's text)")
+        self._load_content_into_box(self.content_by_path.get(path, ""))
+
+    def _load_content_into_box(self, text):
+        """Show `text` in the editor; pass None to disable it (no file selected)."""
+        self._loading_content = True
+        self.content_text.config(state="normal")
+        self.content_text.delete("1.0", "end")
+        if text is None:
+            self.content_text.config(state="disabled")
+            self.content_label.config(
+                text="Post content — select a file on the left, then paste the "
+                     "post's text:")
+        else:
+            self.content_text.insert("1.0", text)
+        self.content_text.edit_modified(False)
+        self._loading_content = False
+
+    def _on_content_modified(self, event=None):
+        # <<Modified>> fires on every change; ignore programmatic loads and the
+        # echo from resetting the modified flag.
+        if self._loading_content or not self.content_text.edit_modified():
+            return
+        self.content_text.edit_modified(False)
+        path = self._current_content_path
+        if path is None:
+            return
+        text = self.content_text.get("1.0", "end-1c")  # drop Tk's trailing newline
+        self.content_by_path[path] = text
+        for post in self.posts:
+            if post.path == path:
+                core.set_post_content(post, text)
+                break
 
     def _refresh_fields(self):
         """Rebuild the checkbox list from the current available fields.

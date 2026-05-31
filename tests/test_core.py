@@ -89,6 +89,37 @@ def test_compile_writes_selected_columns_in_canonical_order():
         assert ws.cell(row=2, column=pct_col).number_format == "0.0%"
 
 
+def test_post_content_is_placed_after_url_and_does_not_wrap():
+    posts, _ = core.load_posts([SAMPLE])
+    body = "Line one of the post.\nLine two with a hashtag #growth"
+    core.set_post_content(posts[0], body)
+
+    # Appears as a field immediately after Post URL, before Post Date.
+    keys = list(core.available_fields(posts))
+    assert keys.index("Post URL") + 1 == keys.index(core.CONTENT_KEY)
+    assert keys.index(core.CONTENT_KEY) < keys.index("Post Date")
+
+    # Calling again updates rather than duplicates.
+    core.set_post_content(posts[0], body)
+    assert sum(1 for f in posts[0].fields if f.key == core.CONTENT_KEY) == 1
+
+    selected = ["Post URL", core.CONTENT_KEY, "Post Date"]
+    with tempfile.TemporaryDirectory() as d:
+        out = os.path.join(d, "combined.xlsx")
+        core.compile_files(posts, selected, out, include_source=False)
+        wb = openpyxl.load_workbook(out)
+        ws = wb.active
+
+        headers = [c.value for c in ws[1]]
+        assert headers == ["Post URL", core.CONTENT_KEY, "Post Date"]
+
+        content_col = headers.index(core.CONTENT_KEY) + 1
+        cell = ws.cell(row=2, column=content_col)
+        assert cell.value == body                       # full body in one cell
+        assert not cell.alignment.wrap_text             # cell must not wrap
+        assert ws.row_dimensions[2].height is None      # row height stays default
+
+
 def test_compile_requires_a_selection():
     posts, _ = core.load_posts([SAMPLE])
     with tempfile.TemporaryDirectory() as d:

@@ -47,11 +47,16 @@ python run.py
 
 1. Click **Add Excel Files…** and select one or many post exports (hold Ctrl to
    multi-select). They appear in the list on the left.
-2. On the right, tick the **criteria** you want. The first few demographic ranks
+2. *(Optional)* Click a file in the list, then paste that post's **written
+   content** into the box at the top right. It's saved per file and becomes a
+   **Post Content** column placed right after Post URL. The whole post goes into
+   a single, non-wrapping cell (the row won't stretch), so another program can
+   read each post's text from one cell.
+3. On the right, tick the **criteria** you want. The first few demographic ranks
    are pre-ticked; deeper ranks (#4, #5…) start unticked to keep the first export
    tidy. Use the **Filter** box to find a field fast, and **Select All / None**
    to move in bulk.
-3. Click **Export Combined Excel…**, choose a filename, and you're done. The app
+4. Click **Export Combined Excel…**, choose a filename, and you're done. The app
    offers to open the folder for you.
 
 ---

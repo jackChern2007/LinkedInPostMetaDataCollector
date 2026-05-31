@@ -20,6 +20,7 @@ from collections import OrderedDict
 from dataclasses import dataclass
 
 import openpyxl
+from openpyxl.styles import Alignment
 from openpyxl.utils import get_column_letter
 
 
@@ -27,6 +28,10 @@ from openpyxl.utils import get_column_letter
 KIND_TEXT = "text"
 KIND_NUMBER = "number"
 KIND_PERCENT = "percent"
+
+# Column header for the user-entered post body (the writing of the post itself,
+# not the metadata). It is filled in via the GUI rather than read from the file.
+CONTENT_KEY = "Post Content"
 
 # The names LinkedIn uses for the two sheets. We match case-insensitively and
 # fall back to sheet position so the tool keeps working if the labels change.
@@ -231,6 +236,26 @@ def load_posts(paths):
     return posts, errors
 
 
+def set_post_content(post, text):
+    """Attach the user-entered post body to a post.
+
+    The field is inserted immediately after "Post URL" (or at the front if the
+    post has no URL) so it lands between the URL and the date in the export.
+    Calling it again just updates the existing value.
+    """
+    text = text or ""
+    for field in post.fields:
+        if field.key == CONTENT_KEY:
+            field.value = text
+            return
+    insert_at = 0
+    for i, field in enumerate(post.fields):
+        if field.key == "Post URL":
+            insert_at = i + 1
+            break
+    post.fields.insert(insert_at, Field(key=CONTENT_KEY, value=text, kind=KIND_TEXT))
+
+
 def available_fields(posts):
     """Ordered union of every field key across all posts.
 
@@ -285,6 +310,15 @@ def compile_files(posts, selected_keys, output_path, include_source=True):
         if field_kinds.get(key) == KIND_PERCENT:
             for r in range(2, ws.max_row + 1):
                 ws.cell(row=r, column=col_idx).number_format = "0.0%"
+        if key == CONTENT_KEY:
+            # Keep the whole post body in a single, non-wrapping cell so the row
+            # height never grows to fit it. These files are read by another AI,
+            # which wants the full text in one cell, not spilled across the row.
+            for r in range(2, ws.max_row + 1):
+                ws.cell(row=r, column=col_idx).alignment = Alignment(
+                    wrap_text=False, vertical="top")
+            ws.column_dimensions[letter].width = 50
+            continue
         # Width based on header length, capped for sanity.
         ws.column_dimensions[letter].width = min(max(len(key) + 2, 12), 45)
 
