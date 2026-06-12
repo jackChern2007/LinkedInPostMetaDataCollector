@@ -1,0 +1,52 @@
+name: Deploy web app to GitHub Pages
+
+# Publishes the in-browser version of the compiler (the web/ folder) to
+# GitHub Pages. The desktop app and linkedin_compiler/ are untouched.
+#
+# One-time setup: in the repo, go to Settings -> Pages and set
+# "Build and deployment" -> Source: "GitHub Actions".
+
+on:
+  push:
+    branches: [ main ]   # adjust if your default branch has a different name
+    paths:
+      - "web/**"
+      - "linkedin_compiler/core.py"
+      - ".github/workflows/deploy-pages.yml"
+  workflow_dispatch:        # lets you trigger a deploy manually from the Actions tab
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # Keep the published core.py identical to the desktop one (single source
+      # of truth) so the browser logic can never silently drift.
+      - name: Sync core.py into web/
+        run: cp linkedin_compiler/core.py web/core.py
+
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload site
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: web
+
+      - name: Deploy
+        id: deployment
+        uses: actions/deploy-pages@v4
